@@ -1,0 +1,74 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+include = ["subshim_provider_kion*"]
+
+[tool.setuptools.package-data]
+subshim_provider_kion = ["manifest.json"]
+
+[project]
+name = "subshim-provider-kion"
+version = "0.1.0"
+description = "KION Music provider for subshim: search, tracks, albums, artists, stream, cover art"
+readme = "README.md"
+requires-python = ">=3.12"
+license = {text = "MIT"}
+authors = [{name = "Subshim Team", email = "phxrus@users.noreply.github.com"}]
+classifiers = [
+    "Development Status :: 2 - Pre-Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Multimedia :: Sound/Audio :: Players",
+]
+dependencies = [
+    "httpx>=0.27.0",
+    "subshim>=0.4.0",
+    "yandex-music[async]>=3.2.3",
+]
+
+[project.urls]
+Homepage = "https://github.com/phxrus/subshim-provider-kion"
+Repository = "https://github.com/phxrus/subshim-provider-kion"
+Issues = "https://github.com/phxrus/subshim-provider-kion/issues"
+Changelog = "https://github.com/phxrus/subshim-provider-kion/blob/main/CHANGELOG.md"
+
+[project.optional-dependencies]
+"subshim-plugin-api-1" = []
+dev = [
+    "pytest>=8.2.0",
+    "pytest-asyncio>=0.23.0",
+    "pytest-mock>=3.14.0",
+    "ruff>=0.5.0",
+    "mypy>=1.10.0",
+]
+testkit = ["subshim[testkit]>=0.4.0"]
+
+[project.entry-points."subshim.providers"]
+kion = "subshim_provider_kion.provider:KionProvider"
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+testpaths = ["tests"]
+python_files = ["test_*.py"]
+python_classes = ["Test*"]
+python_functions = ["test_*"]
+markers = [
+    "conformance: run the subshim testkit conformance suite",
+]
+
+[tool.ruff.lint]
+select = ["S"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["S101", "S104", "S105", "S106", "S603"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+show_error_codes = true
+pretty = true
