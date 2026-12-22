@@ -38,7 +38,7 @@ def test_manifest_static_metadata() -> None:
     data = json.loads(manifest_path.read_text(encoding="utf-8"))
     assert data["id"] == "kion"
     assert data["name"] == "KION"
-    assert data["version"] == "0.1.0"
+    assert data["version"] == "0.2.0"
     assert data["requirements"] == [
         "httpx>=0.27.0",
         "subshim>=1.0.2",

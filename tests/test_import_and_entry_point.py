@@ -11,7 +11,7 @@ def test_package_imports() -> None:
     """The provider package can be imported."""
     import subshim_provider_kion
 
-    assert subshim_provider_kion.__version__ == "0.1.0"
+    assert subshim_provider_kion.__version__ == "0.2.0"
 
 
 def test_entry_point_declared() -> None:
