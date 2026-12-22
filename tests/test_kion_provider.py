@@ -146,6 +146,7 @@ def test_capabilities_mirror_yandex_reference() -> None:
     expected = frozenset(
         {
             ProviderFeature.SEARCH,
+            ProviderFeature.SEARCH_OFFSETS,
             ProviderFeature.GET_TRACK,
             ProviderFeature.GET_ALBUM,
             ProviderFeature.GET_ARTIST,
@@ -302,6 +303,81 @@ async def test_search_all_returns_tracks_artists_albums() -> None:
     assert [t.id for t in result.tracks] == ["kion:1"]
     assert {a.id for a in result.artists} == {"kion:10", "kion:11"}
     assert {a.id for a in result.albums} == {"kion:20", "kion:21"}
+
+
+@pytest.mark.asyncio
+async def test_search_page_offsets_forward_to_type_search() -> None:
+    captured: list[tuple[str, int, int]] = []
+
+    async def fake_search(
+        query: str, *, type_: str, page: int, limit: int, nocorrect: bool
+    ) -> YSearch:
+        captured.append((type_, page, limit))
+        items = [_track(1, title="Track One")] if type_ == "track" else []
+        return _search(tracks=items if type_ == "track" else None)
+
+    client = _mock_client(search=fake_search)
+    provider = _make_provider(client)
+    try:
+        result = await provider.search_page(
+            "Queen",
+            song_count=5,
+            song_offset=10,
+            artist_count=10,
+            artist_offset=3,
+            album_count=10,
+            album_offset=7,
+        )
+    finally:
+        await provider.close()
+
+    assert ("track", 10, 5) in captured
+    assert ("artist", 3, 10) in captured
+    assert ("album", 7, 10) in captured
+    assert [t.id for t in result.tracks] == ["kion:1"]
+    assert result.artists == []
+    assert result.albums == []
+
+
+@pytest.mark.asyncio
+async def test_search_page_negative_offset_normalized() -> None:
+    captured: list[int] = []
+
+    async def fake_search(
+        query: str, *, type_: str, page: int, limit: int, nocorrect: bool
+    ) -> YSearch:
+        captured.append(page)
+        return _search(tracks=[])
+
+    client = _mock_client(search=fake_search)
+    provider = _make_provider(client)
+    try:
+        await provider.search_page(
+            "Q", song_count=5, song_offset=-3, artist_count=0, album_count=0
+        )
+    finally:
+        await provider.close()
+
+    assert captured == [0]
+
+
+@pytest.mark.asyncio
+async def test_search_page_count_zero_returns_empty_section() -> None:
+    async def fake_search(
+        query: str, *, type_: str, page: int, limit: int, nocorrect: bool
+    ) -> YSearch:
+        return _search(tracks=[_track(1), _track(2)])
+
+    client = _mock_client(search=fake_search)
+    provider = _make_provider(client)
+    try:
+        result = await provider.search_page("Q", song_count=0)
+    finally:
+        await provider.close()
+
+    assert result.tracks == []
+    assert result.artists == []
+    assert result.albums == []
 
 
 @pytest.mark.asyncio
