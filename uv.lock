@@ -1545,7 +1545,7 @@ wheels = [
 
 [[package]]
 name = "subshim"
-version = "1.0.1"
+version = "1.0.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "aiofiles" },
@@ -1561,9 +1561,9 @@ dependencies = [
     { name = "typer" },
     { name = "uvicorn", extra = ["standard"] },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/29/86/f883b6a92ca02ce019b758d33003a4a41593c2da2adfa36fe31a9acf3cbf/subshim-1.0.1.tar.gz", hash = "sha256:5986b26309ee3a376c545f62af6c01ee086e7c37f8a3aa2a9b177a4333560d39", size = 620794, upload-time = "2026-12-21T12:42:08.603Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/a9/7f/71184be20d9a1cc0ce50f513906adfaaaf1acd12098dd6431c5c8c00686e/subshim-1.0.2.tar.gz", hash = "sha256:ac48238aa76b4914dadc75f8596a8a2683bf7df9605fe9956984bf44c25ebf7a", size = 753137, upload-time = "2026-12-21T22:33:06.082Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/46/02/26d50cb3ed9d08c361d0a78db2c7e4eecd9f2aea3dceb8fe0a25e0bcdaaf/subshim-1.0.1-py3-none-any.whl", hash = "sha256:09316f7a35f69c4bdac557d72076f0c779882c60fa8cc5aac742b4f190dea626", size = 177112, upload-time = "2026-12-21T12:42:07.249Z" },
+    { url = "https://files.pythonhosted.org/packages/6d/92/c68f93d450403a8d598fd9b021dda5a89a386cba3dd9032abc420be525b6/subshim-1.0.2-py3-none-any.whl", hash = "sha256:bb1ed1ab664dd263f7c263d59fb22ca6b05992c8b5e1e1b1c9e06f95dbe0d370", size = 195005, upload-time = "2026-12-21T22:33:04.466Z" },
 ]
 
 [package.optional-dependencies]
@@ -1602,7 +1602,7 @@ requires-dist = [
     { name = "pytest-asyncio", marker = "extra == 'dev'", specifier = ">=0.23.0" },
     { name = "pytest-mock", marker = "extra == 'dev'", specifier = ">=3.14.0" },
     { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.5.0" },
-    { name = "subshim", specifier = ">=0.4.0" },
+    { name = "subshim", specifier = ">=1.0.2" },
     { name = "subshim", extras = ["testkit"], marker = "extra == 'testkit'", specifier = ">=0.4.0" },
     { name = "yandex-music", extras = ["async"], specifier = ">=3.2.3" },
 ]

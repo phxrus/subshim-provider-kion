@@ -51,6 +51,7 @@ class KionProvider(MusicProvider):
     capabilities: ClassVar[frozenset[ProviderFeature]] = frozenset(
         {
             ProviderFeature.SEARCH,
+            ProviderFeature.SEARCH_OFFSETS,
             ProviderFeature.GET_TRACK,
             ProviderFeature.GET_ALBUM,
             ProviderFeature.GET_ARTIST,
@@ -381,6 +382,84 @@ class KionProvider(MusicProvider):
             if len(tracks) >= limit:
                 break
         return tracks
+
+    async def search_page(
+        self,
+        query: str,
+        *,
+        song_count: int = 20,
+        song_offset: int = 0,
+        artist_count: int = 10,
+        artist_offset: int = 0,
+        album_count: int = 10,
+        album_offset: int = 0,
+    ) -> Any:
+        """Paginated search with per-type offsets (KION /search via yandex-music).
+
+        KION's ``yandex-music`` ``ClientAsync.search`` supports ``type`` +
+        ``page`` + ``limit``, so each result kind is requested separately with
+        its own offset (mapped to ``page``) and count (mapped to ``limit``).
+        Negative offsets are normalized to 0; a count of 0 yields an empty
+        section. Unavailable tracks are filtered when ``include_unavailable``
+        is false.
+        """
+        from subshim.core.provider import SearchResult
+
+        song_offset = max(song_offset, 0)
+        artist_offset = max(artist_offset, 0)
+        album_offset = max(album_offset, 0)
+
+        tracks: list[Track] = []
+        if song_count > 0:
+            search_obj = await self._client.search(
+                query,
+                type_="track",
+                page=song_offset,
+                limit=song_count,
+                nocorrect=False,
+            )
+            for raw in self._search_items(search_obj, "tracks"):
+                if not self._include_unavailable and self._is_unavailable(raw):
+                    continue
+                tracks.append(self._to_track(raw))
+            tracks = tracks[:song_count]
+
+        artists: list[Artist] = []
+        if artist_count > 0:
+            search_obj = await self._client.search(
+                query,
+                type_="artist",
+                page=artist_offset,
+                limit=artist_count,
+                nocorrect=False,
+            )
+            seen_artists: set[str] = set()
+            for raw in self._search_items(search_obj, "artists"):
+                artist = self._to_artist(raw)
+                key = artist.id
+                if key in seen_artists or len(artists) >= artist_count:
+                    continue
+                seen_artists.add(key)
+                artists.append(artist)
+
+        albums: list[Album] = []
+        if album_count > 0:
+            search_obj = await self._client.search(
+                query,
+                type_="album",
+                page=album_offset,
+                limit=album_count,
+                nocorrect=False,
+            )
+            seen_albums: set[str] = set()
+            for raw in self._search_items(search_obj, "albums"):
+                album = self._to_album(raw)
+                if album.id in seen_albums or len(albums) >= album_count:
+                    continue
+                seen_albums.add(album.id)
+                albums.append(album)
+
+        return SearchResult(tracks=tracks, artists=artists, albums=albums)
 
     async def get_track(self, track_id: str) -> Track | None:
         """Get a single track by external ID (``kion:`` prefix optional)."""

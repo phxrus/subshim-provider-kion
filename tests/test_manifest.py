@@ -41,7 +41,7 @@ def test_manifest_static_metadata() -> None:
     assert data["version"] == "0.1.0"
     assert data["requirements"] == [
         "httpx>=0.27.0",
-        "subshim>=0.4.0",
+        "subshim>=1.0.2",
         "yandex-music[async]>=3.2.3",
     ]
     assert data["stage"] == "beta"
