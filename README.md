@@ -59,8 +59,8 @@ Declared in `KionProvider.capabilities` (mirroring the reference
 | `search` | Search KION Music tracks by query. |
 | `get_track` | Get a single track by KION/Yandex ID. |
 | `get_album` | Get an album with its tracks by ID. |
-| `get_artist` | Get an artist by numeric ID (and by legacy name lookup). |
-| `stream` | Open an audio stream for a track; `Quality.LOSSLESS` requests FLAC and falls back to the best available stream. |
+| `get_artist` | Get an artist by numeric ID (and by legacy name lookup); numeric lookups include the artist's direct albums. |
+| `stream` | Open an audio stream for a track; prefers the signed `/get-file-info` direct URL and falls back to download-info variants. |
 | `cover_art` | Fetch cover art bytes for an album/track/artist cover URI. |
 | `library_tracks` | List artists for `getIndexes` from KION's trending track search. |
 | `playlists` | List the user's playlists and fetch a single playlist with tracks. |
@@ -79,11 +79,11 @@ KION/Yandex-specific behaviour:
 
 `open_stream(track_id, quality=...)` accepts subshim's `Quality` enum:
 
-- `LOSSLESS` asks `tracks_file_info` (`get-file-info`, `flac`/`flac-mp4`)
-  first and returns `content_type: audio/flac` when KION provides lossless.
-  If KION denies it (for example no Plus subscription) or returns no lossless
-  variant, the provider falls back to the best available stream from
-  `tracks_download_info` instead of raising.
+- Every quality asks `tracks_file_info` (`get-file-info`, `codecs=flac`/`mp3`)
+  first for a signed direct URL; the returned codec selects the content type.
+- If file-info is denied or returns no usable variant, `LOSSLESS` asks for
+  `flac`/`flac-mp4` via the same endpoint, and the provider falls back to the
+  best available stream from `tracks_download_info` instead of raising.
 - `HIGH` targets 320 kbps, `MEDIUM` targets 192 kbps and `LOW` targets 96 kbps;
   the best lossy codec/bitrate at or below the target is chosen, falling back
   to the closest available stream.
