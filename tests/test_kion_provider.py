@@ -28,7 +28,12 @@ from yandex_music import (
     TracksList,
     User as YUser,
 )
-from yandex_music.exceptions import NotFoundError, UnauthorizedError
+from yandex_music.exceptions import (
+    BadRequestError,
+    NotFoundError,
+    UnauthorizedError,
+    YandexMusicError,
+)
 
 from subshim_provider_kion import api
 from subshim_provider_kion.provider import KionProvider
@@ -307,12 +312,12 @@ async def test_search_all_returns_tracks_artists_albums() -> None:
 
 @pytest.mark.asyncio
 async def test_search_page_offsets_forward_to_type_search() -> None:
-    captured: list[tuple[str, int, int]] = []
+    captured: list[tuple[str, int]] = []
 
     async def fake_search(
-        query: str, *, type_: str, page: int, limit: int, nocorrect: bool
+        query: str, *, type_: str, page: int, nocorrect: bool
     ) -> YSearch:
-        captured.append((type_, page, limit))
+        captured.append((type_, page))
         items = [_track(1, title="Track One")] if type_ == "track" else []
         return _search(tracks=items if type_ == "track" else None)
 
@@ -331,9 +336,9 @@ async def test_search_page_offsets_forward_to_type_search() -> None:
     finally:
         await provider.close()
 
-    assert ("track", 10, 5) in captured
-    assert ("artist", 3, 10) in captured
-    assert ("album", 7, 10) in captured
+    assert ("track", 10) in captured
+    assert ("artist", 3) in captured
+    assert ("album", 7) in captured
     assert [t.id for t in result.tracks] == ["kion:1"]
     assert result.artists == []
     assert result.albums == []
@@ -344,7 +349,7 @@ async def test_search_page_negative_offset_normalized() -> None:
     captured: list[int] = []
 
     async def fake_search(
-        query: str, *, type_: str, page: int, limit: int, nocorrect: bool
+        query: str, *, type_: str, page: int, nocorrect: bool
     ) -> YSearch:
         captured.append(page)
         return _search(tracks=[])
@@ -364,7 +369,7 @@ async def test_search_page_negative_offset_normalized() -> None:
 @pytest.mark.asyncio
 async def test_search_page_count_zero_returns_empty_section() -> None:
     async def fake_search(
-        query: str, *, type_: str, page: int, limit: int, nocorrect: bool
+        query: str, *, type_: str, page: int, nocorrect: bool
     ) -> YSearch:
         return _search(tracks=[_track(1), _track(2)])
 
@@ -378,6 +383,64 @@ async def test_search_page_count_zero_returns_empty_section() -> None:
     assert result.tracks == []
     assert result.artists == []
     assert result.albums == []
+
+
+@pytest.mark.asyncio
+async def test_search_page_accepts_real_search_signature_and_trims_counts() -> None:
+    """Regression: yandex-music 3.3.1 ClientAsync.search has no limit kwarg."""
+    calls: list[tuple[str, int]] = []
+
+    async def yandex_like_search(
+        text: str,
+        nocorrect: bool = False,
+        type_: str = "all",
+        page: int = 0,
+        playlist_in_best: bool = True,
+    ) -> YSearch:
+        calls.append((type_, page))
+        if type_ == "track":
+            return _search(tracks=[_track(1), _track(2), _track(3)])
+        if type_ == "artist":
+            return _search(artists=[_artist(10, "Artist One"), _artist(11, "Two")])
+        return _search(albums=[_album(20, "Album One"), _album(21, "Album Two")])
+
+    client = _mock_client(search=yandex_like_search)
+    provider = _make_provider(client)
+    try:
+        result = await provider.search_page(
+            "Queen",
+            song_count=2,
+            song_offset=1,
+            artist_count=1,
+            artist_offset=2,
+            album_count=1,
+            album_offset=3,
+        )
+    finally:
+        await provider.close()
+
+    assert calls == [("track", 1), ("artist", 2), ("album", 3)]
+    assert len(result.tracks) == 2
+    assert len(result.artists) == 1
+    assert len(result.albums) == 1
+
+
+@pytest.mark.asyncio
+async def test_blank_query_returns_empty_without_api_call() -> None:
+    client = _mock_client(search=AsyncMock(return_value=_search(tracks=[])))
+    provider = _make_provider(client)
+    try:
+        assert await provider.search("") == []
+        assert await provider.search("   ") == []
+        page = await provider.search_page("")
+        blank_page = await provider.search_page("  ")
+    finally:
+        await provider.close()
+
+    client.search.assert_not_awaited()
+    assert page.tracks == [] and page.artists == [] and page.albums == []
+    assert blank_page.tracks == [] and blank_page.artists == []
+    assert blank_page.albums == []
 
 
 @pytest.mark.asyncio
@@ -535,6 +598,61 @@ async def test_get_all_artists_unique_and_numeric_only() -> None:
     client.search.assert_awaited_once_with("", type_="track", page=0, nocorrect=False)
     assert [a.id for a in artists] == ["kion:100"]
     assert artists[0].name == "Artist One"
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_falls_back_to_chart_on_bad_request() -> None:
+    chart = SimpleNamespace(
+        chart=SimpleNamespace(
+            tracks=[
+                TrackShort(
+                    id="1", timestamp="2020-01-01T00:00:00+00:00", album_id="20"
+                ),
+                TrackShort(
+                    id="2", timestamp="2020-01-01T00:00:00+00:00", album_id="20"
+                ),
+            ]
+        )
+    )
+    chart_tracks = [
+        _track(1, artists=[_artist(100, "Artist One")]),
+        _track(2, artists=[_artist(101, "Artist Two")]),
+    ]
+    client = _mock_client(
+        search=AsyncMock(side_effect=BadRequestError("text is empty")),
+        chart=AsyncMock(return_value=chart),
+        tracks=AsyncMock(return_value=chart_tracks),
+    )
+    provider = _make_provider(client)
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    client.search.assert_awaited_once_with("", type_="track", page=0, nocorrect=False)
+    client.chart.assert_awaited_once_with()
+    client.tracks.assert_awaited_once_with(["1:20", "2:20"])
+    assert [a.id for a in artists] == ["kion:100", "kion:101"]
+    assert [a.name for a in artists] == ["Artist One", "Artist Two"]
+
+
+@pytest.mark.asyncio
+async def test_get_all_artists_empty_when_chart_unavailable() -> None:
+    client = _mock_client(
+        search=AsyncMock(side_effect=BadRequestError("text is empty")),
+        chart=AsyncMock(side_effect=YandexMusicError("chart unavailable")),
+        tracks=AsyncMock(),
+    )
+    provider = _make_provider(client)
+    try:
+        artists = await provider.get_all_artists()
+    finally:
+        await provider.close()
+
+    client.search.assert_awaited_once_with("", type_="track", page=0, nocorrect=False)
+    client.chart.assert_awaited_once_with()
+    client.tracks.assert_not_awaited()
+    assert artists == []
 
 
 @pytest.mark.asyncio
