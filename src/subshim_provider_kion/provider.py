@@ -369,7 +369,7 @@ class KionProvider(MusicProvider):
 
     async def search(self, query: str, *, limit: int = 20) -> list[Track]:
         """Search KION Music tracks by query."""
-        if limit <= 0:
+        if limit <= 0 or not query or not query.strip():
             return []
         search_obj = await self._client.search(
             query, type_="track", page=0, nocorrect=False
@@ -397,13 +397,17 @@ class KionProvider(MusicProvider):
         """Paginated search with per-type offsets (KION /search via yandex-music).
 
         KION's ``yandex-music`` ``ClientAsync.search`` supports ``type`` +
-        ``page`` + ``limit``, so each result kind is requested separately with
-        its own offset (mapped to ``page``) and count (mapped to ``limit``).
-        Negative offsets are normalized to 0; a count of 0 yields an empty
-        section. Unavailable tracks are filtered when ``include_unavailable``
-        is false.
+        ``page`` but not ``limit``, so each result kind is requested separately
+        with its own offset (mapped to ``page``) and trimmed to the requested
+        count in Python. Negative offsets are normalized to 0; a count of 0
+        yields an empty section. Unavailable tracks are filtered when
+        ``include_unavailable`` is false. Blank queries return an empty
+        result without hitting the API.
         """
         from subshim.core.provider import SearchResult
+
+        if not query or not query.strip():
+            return SearchResult()
 
         song_offset = max(song_offset, 0)
         artist_offset = max(artist_offset, 0)
@@ -415,7 +419,6 @@ class KionProvider(MusicProvider):
                 query,
                 type_="track",
                 page=song_offset,
-                limit=song_count,
                 nocorrect=False,
             )
             for raw in self._search_items(search_obj, "tracks"):
@@ -430,7 +433,6 @@ class KionProvider(MusicProvider):
                 query,
                 type_="artist",
                 page=artist_offset,
-                limit=artist_count,
                 nocorrect=False,
             )
             seen_artists: set[str] = set()
@@ -448,7 +450,6 @@ class KionProvider(MusicProvider):
                 query,
                 type_="album",
                 page=album_offset,
-                limit=album_count,
                 nocorrect=False,
             )
             seen_albums: set[str] = set()
@@ -675,12 +676,24 @@ class KionProvider(MusicProvider):
 
     async def get_all_artists(self) -> list[Artist]:
         """Artists for getIndexes from KION's trending track search."""
-        search_obj = await self._client.search(
-            "", type_="track", page=0, nocorrect=False
-        )
+        try:
+            search_obj = await self._client.search(
+                "", type_="track", page=0, nocorrect=False
+            )
+            raw_tracks = self._search_items(search_obj, "tracks")
+        except BadRequestError:
+            raw_tracks = []
+            try:
+                chart = await self._client.chart()
+            except YandexMusicError:
+                chart = None
+            shorts = _as_list(getattr(getattr(chart, "chart", None), "tracks", None))
+            ids = self._short_track_ids(shorts)
+            if ids:
+                raw_tracks = await self._fetch_tracks(ids)
         seen: set[str] = set()
         artists: list[Artist] = []
-        for raw in self._search_items(search_obj, "tracks"):
+        for raw in raw_tracks:
             if not self._include_unavailable and self._is_unavailable(raw):
                 continue
             raw_artists = _as_list(getattr(raw, "artists", None))
