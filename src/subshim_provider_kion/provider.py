@@ -35,6 +35,9 @@ from . import api
 __all__ = ["KionProvider"]
 
 _ALL_ARTISTS_LIMIT = 10_000
+_ALLOWED_FILE_INFO_CODECS = frozenset(
+    {"flac", "flac-mp4", "mp3", "aac", "aac-mp4", "he-aac", "he-aac-mp4"}
+)
 _LRC_TAG_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _LRC_LINE_RE = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+)(.*)$")
 
@@ -502,7 +505,11 @@ class KionProvider(MusicProvider):
             raw_items = [raw for raw in _as_list(artists) if raw is not None]
             for raw in raw_items:
                 if self._artist_external_id(raw) == raw_id:
-                    return self._to_artist(raw)
+                    artist = self._to_artist(raw)
+                    albums = await self._artist_albums_choice(raw_id)
+                    if albums:
+                        artist = artist.model_copy(update={"albums": albums})
+                    return artist
             return None
 
         try:
@@ -528,7 +535,8 @@ class KionProvider(MusicProvider):
         preference = api.preference_for_quality(quality, self._configured_quality)
 
         choice: api.StreamChoice | None = None
-        if preference.lossless:
+        choice = await self._file_info_choice(raw_id)
+        if choice is None and preference.lossless:
             choice = await self._lossless_choice(raw_id)
         if choice is None:
             try:
@@ -595,6 +603,62 @@ class KionProvider(MusicProvider):
             bitrate_kbps=bitrate,
             content_type=api.content_type_for_codec(lowered),
         )
+
+    async def _file_info_choice(self, track_id: str) -> api.StreamChoice | None:
+        """Direct URL from /tracks/{id}/file-info (reachable strm-* host)."""
+        try:
+            file_info = await self._client.tracks_file_info(
+                track_id,
+                quality="lossless",
+                codecs=["flac", "mp3"],
+                transport="raw",
+            )
+        except (YandexMusicError, NotFoundError, BadRequestError):
+            return None
+        if file_info is None:
+            return None
+        download = getattr(file_info, "download_info", None)
+        if download is None:
+            return None
+        url = getattr(download, "url", None)
+        codec = getattr(download, "codec", None)
+        if not isinstance(url, str) or not url or not isinstance(codec, str):
+            return None
+        lowered = codec.strip().lower()
+        if lowered not in _ALLOWED_FILE_INFO_CODECS:
+            return None
+        raw_bitrate = getattr(download, "bitrate", 0)
+        bitrate = (
+            raw_bitrate
+            if isinstance(raw_bitrate, int) and not isinstance(raw_bitrate, bool)
+            else 0
+        )
+        return api.StreamChoice(
+            url=url,
+            codec=lowered,
+            bitrate_kbps=bitrate,
+            content_type=api.content_type_for_codec(lowered),
+        )
+
+    async def _artist_albums_choice(self, artist_id: str) -> list[Album]:
+        """Direct albums of the artist for get_artist (Subsonic artist albums)."""
+        try:
+            raw = await self._client.artists_direct_albums(
+                artist_id, page=0, page_size=20
+            )
+        except (YandexMusicError, NotFoundError, BadRequestError):
+            return []
+        items = getattr(raw, "albums", None)
+        if items is None and isinstance(raw, (list, tuple)):
+            items = raw
+        out: list[Album] = []
+        for item in _as_list(items):
+            if item is None:
+                continue
+            out.append(self._to_album(item))
+            if len(out) >= 20:
+                break
+        return out
 
     async def get_cover(self, cover_id: str) -> bytes | None:
         """Fetch cover art bytes for a KION cover URI/ID."""

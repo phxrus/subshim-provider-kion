@@ -4,6 +4,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Streams now request the signed `/tracks/{id}/file-info` direct URL first (`quality=lossless`, codecs `flac`/`mp3`), using the reachable `strm-*` host instead of `get-mp3` links that redirect to unreachable `ext-strm-*` hosts; falls back to `tracks_download_info` when file-info is unavailable.
+- `get_artist()` now populates `albums` from `artists_direct_albums(artist_id, page=0, page_size=20)` for numeric artist lookups.
+
 ## [0.2.0] - 2026-12-22
 
 ### Added

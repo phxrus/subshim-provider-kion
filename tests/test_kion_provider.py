@@ -475,7 +475,10 @@ async def test_get_artist_numeric_and_missing() -> None:
         counts=Counts(tracks=5, direct_albums=2, also_albums=1, also_tracks=0),
         cover=YCover(uri="avatars.yandex.net/get-music-content/a/b/%%"),
     )
-    client = _mock_client(artists=AsyncMock(return_value=[raw]))
+    client = _mock_client(
+        artists=AsyncMock(return_value=[raw]),
+        artists_direct_albums=AsyncMock(return_value=SimpleNamespace(albums=[])),
+    )
     provider = _make_provider(client)
     try:
         artist = await provider.get_artist("kion:10")
@@ -493,7 +496,8 @@ async def test_get_artist_numeric_and_missing() -> None:
     )
 
     missing_client = _mock_client(
-        artists=AsyncMock(side_effect=NotFoundError("not found"))
+        artists=AsyncMock(side_effect=NotFoundError("not found")),
+        artists_direct_albums=AsyncMock(),
     )
     missing_provider = _make_provider(missing_client)
     try:
@@ -516,6 +520,64 @@ async def test_get_artist_legacy_name_lookup() -> None:
     assert artist is not None
     assert artist.id == "kion:10"
     assert missing is None
+
+
+@pytest.mark.asyncio
+async def test_get_artist_attaches_direct_albums() -> None:
+    raw = _artist(10, "Artist One")
+    albums = [
+        _album(20, "Album One", artists=[_artist(10, "Artist One")]),
+        _album(21, "Album Two", artists=[_artist(10, "Artist One")]),
+    ]
+    client = _mock_client(
+        artists=AsyncMock(return_value=[raw]),
+        artists_direct_albums=AsyncMock(return_value=SimpleNamespace(albums=albums)),
+    )
+    provider = _make_provider(client)
+    try:
+        artist = await provider.get_artist("kion:10")
+    finally:
+        await provider.close()
+    client.artists_direct_albums.assert_awaited_once_with("10", page=0, page_size=20)
+    assert artist is not None
+    assert [album.id for album in artist.albums] == ["kion:20", "kion:21"]
+    assert artist.albums[0].title == "Album One"
+    assert artist.albums[0].artist_id == "kion:10"
+
+
+@pytest.mark.asyncio
+async def test_get_artist_albums_error_still_returns_artist() -> None:
+    raw = _artist(10, "Artist One")
+    client = _mock_client(
+        artists=AsyncMock(return_value=[raw]),
+        artists_direct_albums=AsyncMock(side_effect=NotFoundError("no albums")),
+    )
+    provider = _make_provider(client)
+    try:
+        artist = await provider.get_artist("10")
+    finally:
+        await provider.close()
+    assert artist is not None
+    assert artist.name == "Artist One"
+    assert artist.albums == []
+
+
+@pytest.mark.asyncio
+async def test_get_artist_albums_accepts_bare_list() -> None:
+    raw = _artist(10, "Artist One")
+    client = _mock_client(
+        artists=AsyncMock(return_value=[raw]),
+        artists_direct_albums=AsyncMock(
+            return_value=[_album(20, "Album One", artists=[raw])]
+        ),
+    )
+    provider = _make_provider(client)
+    try:
+        artist = await provider.get_artist("10")
+    finally:
+        await provider.close()
+    assert artist is not None
+    assert [album.id for album in artist.albums] == ["kion:20"]
 
 
 @pytest.mark.asyncio
@@ -543,7 +605,10 @@ async def test_open_stream_high_quality_picks_best_lossy() -> None:
         _download_info("mp3", 320, "https://cdn.example/320.mp3"),
         _download_info("mp3", 128, "https://cdn.example/128.mp3"),
     ]
-    client = _mock_client(tracks_download_info=AsyncMock(return_value=infos))
+    client = _mock_client(
+        tracks_file_info=AsyncMock(return_value=None),
+        tracks_download_info=AsyncMock(return_value=infos),
+    )
 
     def handler(request: httpx.Request) -> httpx.Response:
         assert str(request.url) == "https://cdn.example/320.mp3"
@@ -555,6 +620,12 @@ async def test_open_stream_high_quality_picks_best_lossy() -> None:
         chunks = [chunk async for chunk in handle]
     finally:
         await provider.close()
+    client.tracks_file_info.assert_awaited_once_with(
+        "1",
+        quality="lossless",
+        codecs=["flac", "mp3"],
+        transport="raw",
+    )
     client.tracks_download_info.assert_awaited_once_with("1", get_direct_links=True)
     assert b"".join(chunks) == b"mp3-bytes"
     assert handle.content_type == "audio/mpeg"
@@ -583,7 +654,7 @@ async def test_open_stream_lossless_via_file_info() -> None:
     client.tracks_file_info.assert_awaited_once_with(
         "1",
         quality="lossless",
-        codecs=["flac", "flac-mp4"],
+        codecs=["flac", "mp3"],
         transport="raw",
     )
     client.tracks_download_info.assert_not_awaited()
@@ -632,7 +703,10 @@ async def test_open_stream_uses_configured_quality_when_unset() -> None:
         _download_info("mp3", 320, "https://cdn.example/320.mp3"),
         _download_info("aac", 256, "https://cdn.example/256.aac"),
     ]
-    client = _mock_client(tracks_download_info=AsyncMock(return_value=infos))
+    client = _mock_client(
+        tracks_file_info=AsyncMock(return_value=None),
+        tracks_download_info=AsyncMock(return_value=infos),
+    )
     provider = _make_provider(
         client, config={"token": "t", "extra": {"quality": "AAC_256"}}
     )
@@ -645,7 +719,10 @@ async def test_open_stream_uses_configured_quality_when_unset() -> None:
 
 @pytest.mark.asyncio
 async def test_open_stream_no_download_info_raises() -> None:
-    client = _mock_client(tracks_download_info=AsyncMock(return_value=[]))
+    client = _mock_client(
+        tracks_file_info=AsyncMock(return_value=None),
+        tracks_download_info=AsyncMock(return_value=[]),
+    )
     provider = _make_provider(client)
     try:
         with pytest.raises(ValueError, match="No download info"):
@@ -657,9 +734,10 @@ async def test_open_stream_no_download_info_raises() -> None:
 @pytest.mark.asyncio
 async def test_open_stream_direct_link_failure_raises() -> None:
     client = _mock_client(
+        tracks_file_info=AsyncMock(return_value=None),
         tracks_download_info=AsyncMock(
             return_value=[_download_info("mp3", 320, "https://cdn.example/broken.mp3")]
-        )
+        ),
     )
     provider = _make_provider(
         client,
@@ -670,6 +748,80 @@ async def test_open_stream_direct_link_failure_raises() -> None:
             await provider.open_stream("1")
     finally:
         await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_open_stream_prefers_signed_file_info_for_lossy() -> None:
+    client = _mock_client(
+        tracks_file_info=AsyncMock(
+            return_value=_file_info(
+                "mp3", "https://strm-m9.example/track.mp3", bitrate=320
+            )
+        ),
+        tracks_download_info=AsyncMock(),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://strm-m9.example/track.mp3"
+        return httpx.Response(200, content=b"signed-mp3", request=request)
+
+    provider = _make_provider(client, handler=handler)
+    try:
+        handle = await provider.open_stream("kion:1", quality=Quality.HIGH)
+        chunks = [chunk async for chunk in handle]
+    finally:
+        await provider.close()
+    client.tracks_file_info.assert_awaited_once_with(
+        "1",
+        quality="lossless",
+        codecs=["flac", "mp3"],
+        transport="raw",
+    )
+    client.tracks_download_info.assert_not_awaited()
+    assert b"".join(chunks) == b"signed-mp3"
+    assert handle.content_type == "audio/mpeg"
+
+
+@pytest.mark.asyncio
+async def test_open_stream_file_info_rejects_unknown_codec_and_falls_back() -> None:
+    client = _mock_client(
+        tracks_file_info=AsyncMock(
+            return_value=_file_info("wav", "https://strm-m9.example/track.wav")
+        ),
+        tracks_download_info=AsyncMock(
+            return_value=[_download_info("mp3", 320, "https://cdn.example/320.mp3")]
+        ),
+    )
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert str(request.url) == "https://cdn.example/320.mp3"
+        return httpx.Response(200, content=b"fallback-mp3", request=request)
+
+    provider = _make_provider(client, handler=handler)
+    try:
+        handle = await provider.open_stream("1", quality=Quality.HIGH)
+    finally:
+        await provider.close()
+    assert handle.content_type == "audio/mpeg"
+
+
+@pytest.mark.asyncio
+async def test_file_info_choice_normalizes_codec_and_rejects_bool_bitrate() -> None:
+    client = _mock_client(
+        tracks_file_info=AsyncMock(
+            return_value=_file_info("FLAC", "https://strm-m9.example/track.flac", True)
+        )
+    )
+    provider = _make_provider(client)
+    try:
+        choice = await provider._file_info_choice("1")
+    finally:
+        await provider.close()
+    assert choice is not None
+    assert choice.url == "https://strm-m9.example/track.flac"
+    assert choice.codec == "flac"
+    assert choice.bitrate_kbps == 0
+    assert choice.content_type == "audio/flac"
 
 
 @pytest.mark.asyncio
