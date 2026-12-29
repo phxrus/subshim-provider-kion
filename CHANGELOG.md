@@ -4,6 +4,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-29
+
+### Added
+- `ProviderFeature.SIMILAR_SONGS` declared and `MusicProvider.get_similar_songs` implemented: track ids call `/tracks/{id}/similar`, artist ids list the artist's tracks, album ids use the first album track's similar tracks; unknown kinds are treated as tracks and missing or empty source data returns `[]`.
+
+### Changed
+- Minimum `subshim` dependency raised to `>=1.3.0` (the release introducing the similar-songs plugin contract); `pyproject.toml`, `manifest.json` and tests updated.
+
 ## [0.2.1] - 2026-12-29
 
 ### Fixed
