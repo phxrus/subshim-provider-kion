@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock
 import httpx
 import pytest
 from subshim.core.models import Lyrics, LyricsLine, Quality
-from subshim.core.provider import ProviderFeature
+from subshim.core.provider import MusicProvider, ProviderFeature
 from yandex_music import (
     Album as YAlbum,
     Artist as YArtist,
@@ -161,10 +161,12 @@ def test_capabilities_mirror_yandex_reference() -> None:
             ProviderFeature.PLAYLISTS,
             ProviderFeature.STARRED,
             ProviderFeature.LYRICS,
+            ProviderFeature.SIMILAR_SONGS,
         }
     )
     assert KionProvider.capabilities == expected
     assert type(KionProvider.capabilities) is frozenset
+    assert KionProvider.get_similar_songs is not MusicProvider.get_similar_songs
     assert KionProvider.id == "kion"
     assert KionProvider.name == "KION"
 
@@ -1254,3 +1256,153 @@ async def test_get_lyrics_missing_or_empty_returns_none() -> None:
         assert await empty_provider.get_lyrics("1") is None
     finally:
         await empty_provider.close()
+
+
+@pytest.mark.asyncio
+async def test_get_similar_songs_for_track_filters_unavailable_and_honors_count() -> (
+    None
+):
+    raw_tracks = [
+        _track(2, title="Similar One"),
+        _track(3, title="Hidden", available=False),
+        _track(4, title="Similar Two"),
+        _track(5, title="Similar Three"),
+    ]
+    client = _mock_client(
+        tracks_similar=AsyncMock(
+            return_value=SimpleNamespace(similar_tracks=raw_tracks)
+        )
+    )
+    provider = _make_provider(client)
+    try:
+        tracks = await provider.get_similar_songs("kion:1", count=2)
+        prefixed = await provider.get_similar_songs("kion:track:1", count=2)
+        unknown_kind = await provider.get_similar_songs("kion:weird:1", count=2)
+    finally:
+        await provider.close()
+    assert [t.id for t in tracks] == ["kion:2", "kion:4"]
+    assert [t.id for t in prefixed] == ["kion:2", "kion:4"]
+    assert [t.id for t in unknown_kind] == ["kion:2", "kion:4"]
+    assert [c.args for c in client.tracks_similar.await_args_list] == [
+        ("1",),
+        ("1",),
+        ("1",),
+    ]
+
+
+@pytest.mark.asyncio
+async def test_get_similar_songs_include_unavailable_and_bare_list() -> None:
+    raw_tracks = [
+        _track(2, title="Similar One"),
+        _track(3, title="Hidden", available=False),
+    ]
+    client = _mock_client(tracks_similar=AsyncMock(return_value=raw_tracks))
+    provider = _make_provider(
+        client, config={"token": "t", "extra": {"include_unavailable": True}}
+    )
+    try:
+        tracks = await provider.get_similar_songs("track:1")
+    finally:
+        await provider.close()
+    assert [t.id for t in tracks] == ["kion:2", "kion:3"]
+
+
+@pytest.mark.asyncio
+async def test_get_similar_songs_for_artist() -> None:
+    raw_tracks = [
+        _track(7, title="Artist Track"),
+        _track(8, title="Unavailable", available=False),
+    ]
+    client = _mock_client(
+        artists_tracks=AsyncMock(return_value=SimpleNamespace(tracks=raw_tracks)),
+        tracks_similar=AsyncMock(),
+    )
+    provider = _make_provider(client)
+    try:
+        tracks = await provider.get_similar_songs("kion:artist:10")
+    finally:
+        await provider.close()
+    client.artists_tracks.assert_awaited_once_with("10", page=0)
+    client.tracks_similar.assert_not_awaited()
+    assert [t.id for t in tracks] == ["kion:7"]
+
+
+@pytest.mark.asyncio
+async def test_get_similar_songs_for_album_uses_first_track() -> None:
+    raw_album = _album(
+        20,
+        "Album One",
+        artists=[_artist(10, "Artist One")],
+        volumes=[[_track(1, albums=[]), _track(2, albums=[])]],
+    )
+    client = _mock_client(
+        albums_with_tracks=AsyncMock(return_value=raw_album),
+        tracks_similar=AsyncMock(
+            return_value=SimpleNamespace(
+                similar_tracks=[_track(9, title="Album Similar")]
+            )
+        ),
+    )
+    provider = _make_provider(client)
+    try:
+        tracks = await provider.get_similar_songs("kion:album:20")
+    finally:
+        await provider.close()
+    client.albums_with_tracks.assert_awaited_once_with("20")
+    client.tracks_similar.assert_awaited_once_with("1")
+    assert [t.id for t in tracks] == ["kion:9"]
+
+
+@pytest.mark.asyncio
+async def test_get_similar_songs_empty_and_error_paths() -> None:
+    client = _mock_client(
+        tracks_similar=AsyncMock(side_effect=NotFoundError("missing")),
+        artists_tracks=AsyncMock(side_effect=BadRequestError("bad")),
+    )
+    provider = _make_provider(client)
+    try:
+        assert await provider.get_similar_songs("kion:1") == []
+        assert await provider.get_similar_songs("kion:artist:10") == []
+        assert await provider.get_similar_songs("kion:1", count=0) == []
+        assert await provider.get_similar_songs("") == []
+        assert await provider.get_similar_songs("kion:album:") == []
+    finally:
+        await provider.close()
+    assert client.tracks_similar.await_count == 1
+    assert client.artists_tracks.await_count == 1
+
+    unavailable = _mock_client(
+        tracks_similar=AsyncMock(side_effect=YandexMusicError("upstream")),
+    )
+    unavailable_provider = _make_provider(unavailable)
+    try:
+        assert await unavailable_provider.get_similar_songs("1") == []
+    finally:
+        await unavailable_provider.close()
+
+
+@pytest.mark.asyncio
+async def test_get_similar_songs_missing_album_or_empty_album_returns_empty() -> None:
+    missing = _mock_client(
+        albums_with_tracks=AsyncMock(side_effect=NotFoundError("missing")),
+        tracks_similar=AsyncMock(),
+    )
+    missing_provider = _make_provider(missing)
+    try:
+        assert await missing_provider.get_similar_songs("kion:album:404") == []
+    finally:
+        await missing_provider.close()
+
+    empty = _mock_client(
+        albums_with_tracks=AsyncMock(
+            return_value=_album(20, "Empty", artists=[], volumes=[])
+        ),
+        tracks_similar=AsyncMock(),
+    )
+    empty_provider = _make_provider(empty)
+    try:
+        assert await empty_provider.get_similar_songs("kion:album:20") == []
+    finally:
+        await empty_provider.close()
+    missing.tracks_similar.assert_not_awaited()
+    empty.tracks_similar.assert_not_awaited()
