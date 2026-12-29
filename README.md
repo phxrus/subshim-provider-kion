@@ -27,6 +27,11 @@ moved from `music.mts.ru/ya_api` to `ya_proxy_api`). The default base URL is:
 https://music.mts.ru/ya_proxy_api
 ```
 
+Note: `https://api.music.yandex.net` has also been observed to work as a
+KION-compatible endpoint (for example via `extra.base_url` /
+`SUBSHIM_KION_BASE_URL`), while the documented default remains
+`https://music.mts.ru/ya_proxy_api`.
+
 This default matches the public Music Assistant KION provider, which uses the
 same `yandex-music` library with that base URL
 ([#3100](https://github.com/music-assistant/server/pull/3100),

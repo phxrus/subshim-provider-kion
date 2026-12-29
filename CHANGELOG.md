@@ -4,9 +4,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-29
+
 ### Fixed
 - Streams now request the signed `/tracks/{id}/file-info` direct URL first (`quality=lossless`, codecs `flac`/`mp3`), using the reachable `strm-*` host instead of `get-mp3` links that redirect to unreachable `ext-strm-*` hosts; falls back to `tracks_download_info` when file-info is unavailable.
 - `get_artist()` now populates `albums` from `artists_direct_albums(artist_id, page=0, page_size=20)` for numeric artist lookups.
+- `search_page()` no longer passes the unsupported `limit=` argument to `yandex-music` (3.3.1): it pages via `page`/`nocorrect` and trims result counts in Python. Empty query text no longer breaks `search()`/`search_page()`, and chart artist lookup falls back to `get_all_artists()` when empty-text search returns a bad request error.
 
 ## [0.2.0] - 2026-12-22
 
