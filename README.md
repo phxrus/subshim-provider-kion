@@ -71,6 +71,7 @@ Declared in `KionProvider.capabilities` (mirroring the reference
 | `playlists` | List the user's playlists and fetch a single playlist with tracks. |
 | `starred` | List the user's liked tracks and add/remove a single track. |
 | `lyrics` | Get track lyrics: timed LRC when available, otherwise plain text. |
+| `similar_songs` | Return similar tracks for a track, artist or album (radio). |
 
 KION/Yandex-specific behaviour:
 

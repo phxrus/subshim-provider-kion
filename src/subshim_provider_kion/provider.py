@@ -64,6 +64,7 @@ class KionProvider(MusicProvider):
             ProviderFeature.PLAYLISTS,
             ProviderFeature.STARRED,
             ProviderFeature.LYRICS,
+            ProviderFeature.SIMILAR_SONGS,
         }
     )
 
@@ -776,6 +777,61 @@ class KionProvider(MusicProvider):
             if len(artists) >= _ALL_ARTISTS_LIMIT:
                 break
         return artists
+
+    async def get_similar_songs(self, item_id: str, *, count: int = 50) -> list[Track]:
+        """Return similar tracks for a track, album or artist id.
+
+        ``kion:track:ID`` (or ``kion:ID``) calls ``/tracks/{id}/similar``;
+        ``kion:artist:ID`` lists the artist's tracks; ``kion:album:ID`` uses
+        the first track of the album. Unknown kinds are treated as tracks.
+        The provider prefix is stripped before calling the API. Missing or
+        empty source data returns an empty list.
+        """
+        if count <= 0:
+            return []
+        raw_id = item_id.removeprefix(f"{self.id}:")
+        if not raw_id:
+            return []
+        kind, sep, rest = raw_id.rpartition(":")
+        if not sep:
+            kind, raw_id = "track", raw_id
+        else:
+            raw_id = rest
+        if not raw_id:
+            return []
+        raw_tracks: list[Any] = []
+        try:
+            if kind == "artist":
+                page = await self._client.artists_tracks(raw_id, page=0)
+                raw_tracks = _as_list(getattr(page, "tracks", None))
+            else:
+                if kind == "album":
+                    album = await self.get_album(raw_id)
+                    ids = [
+                        t.id.split(":", 1)[-1]
+                        for t in (album.tracks if album else [])
+                        if t.id
+                    ]
+                    if not ids:
+                        return []
+                    raw_id = ids[0]
+                similar = await self._client.tracks_similar(raw_id)
+                similar_tracks = getattr(similar, "similar_tracks", None)
+                raw_tracks = _as_list(
+                    similar_tracks if similar_tracks is not None else similar
+                )
+        except (NotFoundError, BadRequestError, YandexMusicError):
+            return []
+        tracks: list[Track] = []
+        for raw in raw_tracks:
+            if raw is None:
+                continue
+            if not self._include_unavailable and self._is_unavailable(raw):
+                continue
+            tracks.append(self._to_track(raw))
+            if len(tracks) >= count:
+                break
+        return tracks
 
     async def get_playlists(self) -> list[Playlist]:
         """List the authenticated user's playlists (without entries)."""
