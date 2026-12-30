@@ -464,6 +464,51 @@ async def test_get_track_known_and_missing() -> None:
 
 
 @pytest.mark.asyncio
+async def test_get_track_populates_album_and_primary_artist_ids() -> None:
+    raw = _track(
+        2192826,
+        title="Track One",
+        artists=[_artist(10, "Artist One"), _artist(11, "Artist Two")],
+        albums=[_album(20, "Best 20-20")],
+    )
+    client = _mock_client(tracks=AsyncMock(return_value=[raw]))
+    provider = _make_provider(client)
+    try:
+        track = await provider.get_track("2192826")
+    finally:
+        await provider.close()
+    assert track is not None
+    assert track.album == "Best 20-20"
+    assert track.album_id == "20"
+    assert track.artist_id == "10"
+    assert track.artist == "Artist One, Artist Two"
+
+
+@pytest.mark.asyncio
+async def test_get_track_missing_ids_use_stable_name_fallbacks() -> None:
+    raw = _track(
+        2192826,
+        title="Track One",
+        artists=[YArtist(id=None, name="Artist One")],
+        albums=[YAlbum(id=None, title="Best 20-20")],
+    )
+    client = _mock_client(tracks=AsyncMock(return_value=[raw]))
+    provider = _make_provider(client)
+    try:
+        first = await provider.get_track("2192826")
+        second = await provider.get_track("kion:2192826")
+    finally:
+        await provider.close()
+    assert first is not None and second is not None
+    assert first.album_id is not None
+    assert first.album_id.startswith("album-name-")
+    assert first.artist_id is not None
+    assert first.artist_id.startswith("artist-name-")
+    assert first.album_id == second.album_id
+    assert first.artist_id == second.artist_id
+
+
+@pytest.mark.asyncio
 async def test_get_track_unknown_returns_none() -> None:
     not_found = AsyncMock(side_effect=NotFoundError("not found"))
     client = _mock_client(tracks=not_found)
@@ -515,7 +560,43 @@ async def test_get_album_maps_tracks_and_filters_unavailable() -> None:
     track = album.tracks[0]
     assert track.id == "kion:1"
     assert track.album == "Album One"
+    assert track.album_id == "20"
+    assert track.artist_id == "10"
     assert track.cover_url == album.cover_url
+
+
+@pytest.mark.asyncio
+async def test_get_album_missing_ids_use_stable_name_fallbacks() -> None:
+    raw_track = _track(
+        1,
+        title="Track One",
+        artists=[YArtist(id=None, name="Artist One")],
+        albums=[],
+    )
+    raw_album = YAlbum(
+        id=None,
+        title="Best 20-20",
+        artists=[YArtist(id=None, name="Artist One")],
+        volumes=[[raw_track]],
+    )
+    client = _mock_client(
+        albums_with_tracks=AsyncMock(return_value=raw_album),
+    )
+    provider = _make_provider(client)
+    try:
+        album = await provider.get_album("2192826")
+    finally:
+        await provider.close()
+    assert album is not None
+    assert album.id.startswith("kion:album-name-")
+    assert album.artist == "Artist One"
+    assert album.artist_id is not None
+    assert album.artist_id.startswith("kion:artist-name-")
+    assert len(album.tracks) == 1
+    track = album.tracks[0]
+    assert track.album == "Best 20-20"
+    assert track.album_id == album.id.removeprefix("kion:")
+    assert track.artist_id == album.artist_id.removeprefix("kion:")
 
 
 @pytest.mark.asyncio
@@ -585,6 +666,19 @@ async def test_get_artist_legacy_name_lookup() -> None:
     assert artist is not None
     assert artist.id == "kion:10"
     assert missing is None
+
+
+@pytest.mark.asyncio
+async def test_get_artist_missing_id_uses_stable_name_fallback() -> None:
+    search = _search(artists=[YArtist(id=None, name="Artist One")])
+    client = _mock_client(search=AsyncMock(return_value=search))
+    provider = _make_provider(client)
+    try:
+        artist = await provider.get_artist("artist one")
+    finally:
+        await provider.close()
+    assert artist is not None
+    assert artist.id.startswith("kion:artist-name-")
 
 
 @pytest.mark.asyncio
@@ -1082,6 +1176,41 @@ async def test_get_playlist_fetches_and_maps_entries() -> None:
     assert playlist.id == "kion:123:7"
     assert len(playlist.entries) == 1
     assert playlist.entries[0].id == "kion:1"
+    assert playlist.entries[0].album_id == "20"
+    assert playlist.entries[0].artist_id == "10"
+
+
+@pytest.mark.asyncio
+async def test_get_playlist_entries_missing_ids_use_stable_name_fallbacks() -> None:
+    shorts = [
+        TrackShort(id="1", timestamp="2020-01-01T00:00:00+00:00", album_id="20"),
+    ]
+    full_tracks = [
+        _track(
+            1,
+            title="Track One",
+            artists=[YArtist(id=None, name="Artist One")],
+            albums=[YAlbum(id=None, title="Best 20-20")],
+        ),
+    ]
+    client = _mock_client(
+        account_uid=123,
+        users_playlists=AsyncMock(return_value=_playlist(tracks=shorts)),
+        tracks=AsyncMock(return_value=full_tracks),
+    )
+    provider = _make_provider(client)
+    try:
+        playlist = await provider.get_playlist("kion:123:7")
+    finally:
+        await provider.close()
+    assert playlist is not None
+    assert len(playlist.entries) == 1
+    entry = playlist.entries[0]
+    assert entry.album == "Best 20-20"
+    assert entry.album_id is not None
+    assert entry.album_id.startswith("album-name-")
+    assert entry.artist_id is not None
+    assert entry.artist_id.startswith("artist-name-")
 
 
 @pytest.mark.asyncio
