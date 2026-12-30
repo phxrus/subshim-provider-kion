@@ -4,6 +4,9 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+- Track mapping now populates `album_id` and `artist_id` from the KION/Yandex payload (`albums[0].id` and `artists[0].id`, with the first/primary artist when several are credited) instead of leaving them null; `get_album` and playlist entries use the same centralized mapper. Album and artist models also resolve their ids from payload ids or a deterministic name-derived fallback (`album-name-<16 hex>` / `artist-name-<16 hex>` from the trimmed, case-folded name) when an id is absent, so clients never receive empty album/artist ids.
+
 ## [0.2.2] - 2026-12-29
 
 ### Added

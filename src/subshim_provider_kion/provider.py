@@ -6,6 +6,7 @@ the KION proxy base URL (see :mod:`subshim_provider_kion.api`).
 
 from __future__ import annotations
 
+import hashlib
 import re
 from collections.abc import AsyncIterator
 from typing import Any, ClassVar
@@ -128,12 +129,36 @@ class KionProvider(MusicProvider):
         return None
 
     @staticmethod
-    def _artist_external_id(artist: Any) -> str | None:
-        value = getattr(artist, "id", None)
+    def _external_id(value: Any) -> str | None:
         if value is None or isinstance(value, bool):
             return None
-        text = str(value)
+        if not isinstance(value, (str, int)):
+            return None
+        text = str(value).strip()
         return text if text else None
+
+    @staticmethod
+    def _name_fallback_id(kind: str, name: Any) -> str | None:
+        """Deterministic synthetic ID for payloads that omit an entity ID.
+
+        Derived from the trimmed, case-folded name so it is stable across
+        fetches and never collides with a numeric upstream ID.
+        """
+        if not isinstance(name, str):
+            return None
+        cleaned = name.strip().casefold()
+        if not cleaned:
+            return None
+        digest = hashlib.sha256(cleaned.encode("utf-8")).hexdigest()[:16]
+        return f"{kind}-name-{digest}"
+
+    @classmethod
+    def _artist_external_id(cls, artist: Any) -> str | None:
+        return cls._external_id(getattr(artist, "id", None))
+
+    @classmethod
+    def _album_external_id(cls, album: Any) -> str | None:
+        return cls._external_id(getattr(album, "id", None))
 
     @staticmethod
     def _artist_name(artists: list[Any]) -> str:
@@ -145,16 +170,49 @@ class KionProvider(MusicProvider):
             return None
         return f"{self.id}:cover:{cover_uri}"
 
-    def _to_track(self, raw: Any) -> Track:
+    def _to_track(self, raw: Any, *, album_hint: Any | None = None) -> Track:
         artists = _as_list(getattr(raw, "artists", None))
         albums = _as_list(getattr(raw, "albums", None))
         album = albums[0] if albums else None
-        first_artist = artists[0] if artists else None
+        if album is None:
+            album = album_hint
+        album_artists = (
+            _as_list(getattr(album, "artists", None)) if album is not None else []
+        )
+        if not artists:
+            artists = album_artists
+        first_artist = (
+            artists[0] if artists else (album_artists[0] if album_artists else None)
+        )
 
         raw_id = getattr(raw, "id", "")
         cover_uri = self._cover_uri_from(raw) or (
             self._cover_uri_from(album) if album is not None else None
         )
+        album_title = getattr(album, "title", None) if album is not None else None
+        if not isinstance(album_title, str) or not album_title:
+            hint_title = (
+                getattr(album_hint, "title", None) if album_hint is not None else None
+            )
+            album_title = (
+                hint_title if isinstance(hint_title, str) and hint_title else None
+            )
+        album_id = self._album_external_id(album) if album is not None else None
+        if album_id is None and album_hint is not None:
+            album_id = self._album_external_id(album_hint)
+        if album_id is None and album_hint is not None:
+            album_id = self._name_fallback_id(
+                "album", getattr(album_hint, "title", None)
+            )
+        if album_id is None:
+            album_id = self._name_fallback_id("album", album_title)
+        artist_id = (
+            self._artist_external_id(first_artist) if first_artist is not None else None
+        )
+        if artist_id is None and first_artist is not None:
+            artist_id = self._name_fallback_id(
+                "artist", getattr(first_artist, "name", None)
+            )
         duration_ms = getattr(raw, "duration_ms", None)
         duration_seconds = (
             duration_ms // 1000
@@ -182,12 +240,14 @@ class KionProvider(MusicProvider):
             provider=self.id,
             title=getattr(raw, "title", None) or "",
             artist=self._artist_name(artists),
-            album=getattr(album, "title", None) if album is not None else None,
+            album=album_title,
             album_artist=(
                 getattr(first_artist, "name", None)
                 if first_artist is not None
                 else None
             ),
+            album_id=album_id,
+            artist_id=artist_id,
             duration_seconds=duration_seconds,
             track_number=track_number,
             year=year if isinstance(year, int) else None,
@@ -210,10 +270,14 @@ class KionProvider(MusicProvider):
             if isinstance(genres_raw, (list, tuple))
             else None
         )
+        artist_name = getattr(raw, "name", None) or ""
+        artist_id = self._artist_external_id(raw)
+        if artist_id is None:
+            artist_id = self._name_fallback_id("artist", artist_name) or ""
         return Artist(
-            id=f"{self.id}:{getattr(raw, 'id', '')}",
+            id=f"{self.id}:{artist_id}",
             provider=self.id,
-            name=getattr(raw, "name", None) or "",
+            name=artist_name,
             genres=genres,
             cover_url=self._cover_ref(self._cover_uri_from(raw)),
             album_count=(raw_album_count if isinstance(raw_album_count, int) else 0),
@@ -226,8 +290,15 @@ class KionProvider(MusicProvider):
         artist_id = (
             self._artist_external_id(first_artist) if first_artist is not None else None
         )
+        if artist_id is None and first_artist is not None:
+            artist_id = self._name_fallback_id(
+                "artist", getattr(first_artist, "name", None)
+            )
         cover_url = self._cover_ref(self._cover_uri_from(raw))
         album_title = getattr(raw, "title", None) or ""
+        album_id = self._album_external_id(raw)
+        if album_id is None:
+            album_id = self._name_fallback_id("album", album_title)
 
         tracks: list[Track] = []
         volumes = _as_list(getattr(raw, "volumes", None))
@@ -235,10 +306,12 @@ class KionProvider(MusicProvider):
             for raw_track in _as_list(disc):
                 if not self._include_unavailable and self._is_unavailable(raw_track):
                     continue
-                track = self._to_track(raw_track)
+                track = self._to_track(raw_track, album_hint=raw)
                 update: dict[str, Any] = {}
                 if track.album is None:
                     update["album"] = album_title or None
+                if track.album_id is None and album_id is not None:
+                    update["album_id"] = album_id
                 if track.cover_url is None:
                     update["cover_url"] = cover_url
                 tracks.append(track.model_copy(update=update) if update else track)
@@ -257,12 +330,20 @@ class KionProvider(MusicProvider):
         )
         year = getattr(raw, "year", None)
         genre = getattr(raw, "genre", None)
+        album_artist = self._artist_name(artists) or None
+        if album_artist is None and tracks:
+            album_artist = tracks[0].album_artist or tracks[0].artist or None
+        if artist_id is None:
+            for track in tracks:
+                if track.artist_id:
+                    artist_id = track.artist_id
+                    break
 
         return Album(
-            id=f"{self.id}:{getattr(raw, 'id', '')}",
+            id=f"{self.id}:{album_id or ''}",
             provider=self.id,
             title=album_title,
-            artist=self._artist_name(artists) or None,
+            artist=album_artist,
             artist_id=f"{self.id}:{artist_id}" if artist_id else None,
             year=year if isinstance(year, int) else None,
             genre=genre if isinstance(genre, str) else None,

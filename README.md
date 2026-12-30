@@ -80,6 +80,15 @@ KION/Yandex-specific behaviour:
 - `get_lyrics` returns `None` for missing, empty or plus-only lyrics.
 - `playlists`/`starred` require a valid token; without an account UID they
   return an empty list (and `star`/`unstar` are no-ops).
+- Track mapping populates `album_id` from the payload's first album id
+  (`albums[0].id`) and `artist_id` from the first credited artist
+  (`artists[0].id`); display names still join all credited artists, and the
+  album model's `artist_id` uses the first album artist. `get_album` tracks
+  and playlist entries share the same mapper. If a payload omits an id but
+  has a name, the provider emits a stable synthetic id derived from the
+  trimmed, case-folded name (`album-name-<16 hex>` /
+  `artist-name-<16 hex>`) rather than a null id; synthetic ids are not
+  resolvable against the upstream API.
 
 ## Quality mapping
 
