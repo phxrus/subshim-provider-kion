@@ -39,12 +39,34 @@ _ALL_ARTISTS_LIMIT = 10_000
 _ALLOWED_FILE_INFO_CODECS = frozenset(
     {"flac", "flac-mp4", "mp3", "aac", "aac-mp4", "he-aac", "he-aac-mp4"}
 )
+_LOSSLESS_FILE_INFO_CODECS = frozenset({"flac", "flac-mp4"})
 _LRC_TAG_RE = re.compile(r"\[(\d{1,3}):(\d{2})(?:[.:](\d{1,3}))?\]")
 _LRC_LINE_RE = re.compile(r"^((?:\[\d{1,3}:\d{2}(?:[.:]\d{1,3})?\])+)(.*)$")
 
 
 def _as_list(value: Any) -> list[Any]:
     return list(value) if isinstance(value, (list, tuple)) else []
+
+
+def _file_info_satisfies_preference(
+    choice: api.StreamChoice, preference: api.QualityPreference
+) -> bool:
+    """True when a file-info variant honors the resolved quality preference.
+
+    LOSSLESS is a request, not a mandate (ADR-0020): the signed file-info
+    response is accepted for lossless (flac when available, otherwise the
+    upstream lossy upgrade). For lossy targets the variant must be a lossy codec
+    at the target bitrate; otherwise open_stream falls back to the
+    preference-aware download-info selection.
+    """
+    if preference.lossless:
+        return True
+    if choice.codec in _LOSSLESS_FILE_INFO_CODECS:
+        return False
+    target = preference.target_bitrate_kbps
+    if target is None:
+        return False
+    return choice.bitrate_kbps == target
 
 
 class KionProvider(MusicProvider):
@@ -618,7 +640,7 @@ class KionProvider(MusicProvider):
         preference = api.preference_for_quality(quality, self._configured_quality)
 
         choice: api.StreamChoice | None = None
-        choice = await self._file_info_choice(raw_id)
+        choice = await self._file_info_choice(raw_id, preference)
         if choice is None and preference.lossless:
             choice = await self._lossless_choice(raw_id)
         if choice is None:
@@ -672,7 +694,7 @@ class KionProvider(MusicProvider):
         if not isinstance(codec, str):
             return None
         lowered = codec.strip().lower()
-        if lowered not in {"flac", "flac-mp4"}:
+        if lowered not in _LOSSLESS_FILE_INFO_CODECS:
             return None
         raw_bitrate = getattr(download, "bitrate", 0)
         bitrate = (
@@ -687,8 +709,10 @@ class KionProvider(MusicProvider):
             content_type=api.content_type_for_codec(lowered),
         )
 
-    async def _file_info_choice(self, track_id: str) -> api.StreamChoice | None:
-        """Direct URL from /tracks/{id}/file-info (reachable strm-* host)."""
+    async def _file_info_choice(
+        self, track_id: str, preference: api.QualityPreference
+    ) -> api.StreamChoice | None:
+        """Direct URL from /tracks/{id}/file-info when it matches ``preference``."""
         try:
             file_info = await self._client.tracks_file_info(
                 track_id,
@@ -716,12 +740,15 @@ class KionProvider(MusicProvider):
             if isinstance(raw_bitrate, int) and not isinstance(raw_bitrate, bool)
             else 0
         )
-        return api.StreamChoice(
+        choice = api.StreamChoice(
             url=url,
             codec=lowered,
             bitrate_kbps=bitrate,
             content_type=api.content_type_for_codec(lowered),
         )
+        if not _file_info_satisfies_preference(choice, preference):
+            return None
+        return choice
 
     async def _artist_albums_choice(self, artist_id: str) -> list[Album]:
         """Direct albums of the artist for get_artist (Subsonic artist albums)."""
