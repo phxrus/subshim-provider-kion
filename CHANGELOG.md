@@ -9,7 +9,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
   requested `open_stream` quality on the primary `/get-file-info` path: lossy
   targets accept only a lossy variant at the target bitrate and otherwise fall
   back to preference-aware `tracks_download_info`; `LOSSLESS` keeps the
-  file-info path (item 417).
+  file-info path (item 417, #11).
 
 ## [0.2.3] - 2026-12-31
 
