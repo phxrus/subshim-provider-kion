@@ -997,6 +997,133 @@ async def test_open_stream_prefers_signed_file_info_for_lossy() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    (
+        "quality",
+        "configured",
+        "file_codec",
+        "file_bitrate",
+        "expected_url",
+        "uses_download_info",
+    ),
+    [
+        pytest.param(
+            None,
+            "MP3_128",
+            "mp3",
+            320,
+            "https://cdn.example/128.mp3",
+            True,
+            id="mp3-128-rejects-320",
+        ),
+        pytest.param(
+            None,
+            "MP3_320",
+            "mp3",
+            320,
+            "https://strm-m9.example/track.mp3",
+            False,
+            id="mp3-320-accepts-file-info",
+        ),
+        pytest.param(
+            Quality.HIGH,
+            "MP3_128",
+            "flac",
+            1411,
+            "https://cdn.example/320.mp3",
+            True,
+            id="high-rejects-flac",
+        ),
+        pytest.param(
+            Quality.MEDIUM,
+            "MP3_320",
+            "mp3",
+            320,
+            "https://cdn.example/192.mp3",
+            True,
+            id="request-precedes-configured",
+        ),
+    ],
+)
+async def test_open_stream_file_info_honors_quality_preference(
+    quality: Quality | None,
+    configured: str,
+    file_codec: str,
+    file_bitrate: int,
+    expected_url: str,
+    uses_download_info: bool,
+) -> None:
+    """Item 417 regression: file-info variants must match the preference."""
+    client = _mock_client(
+        tracks_file_info=AsyncMock(
+            return_value=_file_info(
+                file_codec,
+                f"https://strm-m9.example/track.{file_codec}",
+                bitrate=file_bitrate,
+            )
+        ),
+        tracks_download_info=AsyncMock(
+            return_value=[
+                _download_info("mp3", 128, "https://cdn.example/128.mp3"),
+                _download_info("mp3", 192, "https://cdn.example/192.mp3"),
+                _download_info("mp3", 320, "https://cdn.example/320.mp3"),
+            ]
+        ),
+    )
+    requested: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requested.append(str(request.url))
+        return httpx.Response(200, content=b"audio", request=request)
+
+    provider = _make_provider(
+        client,
+        config={"token": "t", "extra": {"quality": configured}},
+        handler=handler,
+    )
+    try:
+        handle = await provider.open_stream("kion:1", quality=quality)
+        chunks = [chunk async for chunk in handle]
+    finally:
+        await provider.close()
+
+    assert b"".join(chunks) == b"audio"
+    assert requested == [expected_url]
+    client.tracks_file_info.assert_awaited_once_with(
+        "1",
+        quality="lossless",
+        codecs=["flac", "mp3"],
+        transport="raw",
+    )
+    if uses_download_info:
+        client.tracks_download_info.assert_awaited_once_with("1", get_direct_links=True)
+    else:
+        client.tracks_download_info.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    ("name", "lossless", "target"),
+    [
+        ("AAC_64", False, 64),
+        ("AAC_192", False, 192),
+        ("AAC_256", False, 256),
+        ("MP3_128", False, 128),
+        ("MP3_192", False, 192),
+        ("MP3_256", False, 256),
+        ("MP3_320", False, 320),
+        ("FLAC", True, None),
+        ("LOSSLESS", True, None),
+    ],
+)
+def test_quality_name_maps_to_preference(
+    name: str, lossless: bool, target: int | None
+) -> None:
+    preference = api.preference_for_quality(None, name)
+    assert preference.lossless is lossless
+    assert preference.target_bitrate_kbps == target
+
+
+@pytest.mark.asyncio
 async def test_open_stream_file_info_rejects_unknown_codec_and_falls_back() -> None:
     client = _mock_client(
         tracks_file_info=AsyncMock(
@@ -1028,7 +1155,9 @@ async def test_file_info_choice_normalizes_codec_and_rejects_bool_bitrate() -> N
     )
     provider = _make_provider(client)
     try:
-        choice = await provider._file_info_choice("1")
+        choice = await provider._file_info_choice(
+            "1", api.QualityPreference(lossless=True, target_bitrate_kbps=None)
+        )
     finally:
         await provider.close()
     assert choice is not None

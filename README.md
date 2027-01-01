@@ -95,7 +95,11 @@ KION/Yandex-specific behaviour:
 `open_stream(track_id, quality=...)` accepts subshim's `Quality` enum:
 
 - Every quality asks `tracks_file_info` (`get-file-info`, `codecs=flac`/`mp3`)
-  first for a signed direct URL; the returned codec selects the content type.
+  first for a signed direct URL. For lossy targets a returned variant is
+  accepted only when it is a lossy codec at the target bitrate; otherwise the
+  provider falls back to preference-aware `tracks_download_info` selection.
+  `LOSSLESS` keeps the file-info path (flac when available, otherwise the
+  upstream lossy upgrade).
 - If file-info is denied or returns no usable variant, `LOSSLESS` asks for
   `flac`/`flac-mp4` via the same endpoint, and the provider falls back to the
   best available stream from `tracks_download_info` instead of raising.
