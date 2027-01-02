@@ -4,12 +4,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.2.4] - 2027-01-02
+
 ### Fixed
 - KION quality selection now honors `SUBSHIM_KION_QUALITY` and the
-  requested `open_stream` quality on the primary `/get-file-info` path: lossy
-  targets accept only a lossy variant at the target bitrate and otherwise fall
-  back to preference-aware `tracks_download_info`; `LOSSLESS` keeps the
-  file-info path (item 417, #11).
+  requested `open_stream` quality on the primary `/get-file-info` path: the
+  signed file-info variant is accepted only when it satisfies the resolved
+  quality preference (`LOSSLESS` keeps the file-info path per ADR-0020; lossy
+  targets accept only a lossy variant at the exact target bitrate) and
+  otherwise falls back to preference-aware `tracks_download_info` selection
+  (item 417, #11). Covered by mocked regression tests; live lossy selection is
+  not yet verified.
 
 ## [0.2.3] - 2026-12-31
 
